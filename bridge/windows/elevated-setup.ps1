@@ -39,13 +39,31 @@ try {
     }
 
     if ($InstallUsbipd -and -not (Find-Usbipd)) {
+        $how = $null
         $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
-        if (-not $winget) { throw "winget is not available; install usbipd-win manually from https://github.com/dorssel/usbipd-win/releases" }
-        $ErrorActionPreference = "Continue"
-        & $winget.Source install --exact --id dorssel.usbipd-win --silent --accept-package-agreements --accept-source-agreements 2>&1 | Out-Null
-        $ErrorActionPreference = "Stop"
-        if (-not (Find-Usbipd)) { throw "usbipd-win installation failed (winget exit $LASTEXITCODE)" }
-        $status.usbipd = "installed"
+        if ($winget) {
+            $ErrorActionPreference = "Continue"
+            & $winget.Source install --exact --id dorssel.usbipd-win --silent --accept-package-agreements --accept-source-agreements 2>&1 | Out-Null
+            $ErrorActionPreference = "Stop"
+            if (Find-Usbipd) { $how = "winget" }
+        }
+        if (-not $how) {
+            # no winget (or it failed): the official MSI from the project's GitHub release, pinned by SHA-256
+            $msiUrl = "https://github.com/dorssel/usbipd-win/releases/download/v5.3.0/usbipd-win_5.3.0_x64.msi"
+            $msiSha = "1C984914AEC944DE19B64EFF232421439629699F8138E3DDC29301175BC6D938"
+            $msi = Join-Path $env:TEMP ("usbipd-win-" + [guid]::NewGuid().ToString("N") + ".msi")
+            try {
+                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                Invoke-WebRequest -Uri $msiUrl -OutFile $msi -UseBasicParsing
+                $actual = (Get-FileHash -Path $msi -Algorithm SHA256).Hash
+                if ($actual -ne $msiSha) { throw "usbipd-win download rejected: SHA-256 $actual does not match" }
+                $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru
+                if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "usbipd-win MSI failed (exit $($p.ExitCode))" }
+            } finally { Remove-Item $msi -Force -ErrorAction SilentlyContinue }
+            if (-not (Find-Usbipd)) { throw "usbipd-win installation failed" }
+            $how = "msi"
+        }
+        $status.usbipd = "installed ($how)"
     } elseif (Find-Usbipd) { $status.usbipd = "present" }
 
     $usbipd = Find-Usbipd

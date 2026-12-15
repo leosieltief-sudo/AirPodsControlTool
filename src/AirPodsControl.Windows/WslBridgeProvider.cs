@@ -443,6 +443,13 @@ public sealed class WslBridgeProvider : IModeSwitchProvider, IHandoverHost
         var err = await BridgeScripts.CopyAsync(_wsl, Config.Distro, ct).ConfigureAwait(false);
         if (err is not null) return err;
         _daemon.Stop();   // an old daemon would keep running the old code
+        if (Config.ScriptVersion < BridgeConfig.FirmwarePackageScriptVersion && Config.NeedsMediaTekFirmware)
+        {
+            // kernels from 0.2 on carry no MediaTek firmware: the distribution supplies it (fwload.py feeds it at attach)
+            _log.Info("installing linux-firmware-mediatek in the distribution");
+            var r = await _wsl.ExecAsync(Config.Distro, ["/bin/sh", "/opt/airpods/bridge.sh", "provision", "--mediatek"], TimeSpan.FromMinutes(10), ct).ConfigureAwait(false);
+            if (BridgeResultParser.Parse(r.StdOut)?.Ok != true) return "installing the MediaTek firmware package failed: " + r.FirstErrorLine;
+        }
         Config.ScriptVersion = BridgeConfig.CurrentScriptVersion;
         Config.Save();
         return null;

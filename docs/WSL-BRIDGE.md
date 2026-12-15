@@ -143,15 +143,19 @@ hci0 через ≈0,1 с, BlueZ powered ≈2 с, скан 8 с, detach + рад
 
 Что это за ядро (`kernel/build-kernel.sh`, собирается в одноразовом Alpine-дистрибутиве):
 * исходники Microsoft `WSL2-Linux-Kernel`, тот же тег, что у стокового ядра (`linux-msft-wsl-6.6.114.1`), и тот же `Microsoft/config-wsl`;
-* изменения конфигурации: `CONFIG_BT_HCIBTUSB_MTK=y` (и, как следствие, `CONFIG_BT_MTK=m`), `CONFIG_FW_LOADER_COMPRESS_ZSTD=y`,
+* изменения конфигурации: `CONFIG_BT_HCIBTUSB_MTK=y` (и, как следствие, `CONFIG_BT_MTK=m`), `CONFIG_FW_LOADER_USER_HELPER=y`,
   `LOCALVERSION=-microsoft-standard-WSL2-btmtk` (по суффиксу видно, что работает наше ядро). USB, usbip и Bluetooth
   в стоковой конфигурации собраны модулями (`CONFIG_USB=m`), поэтому так и остаётся: модули лежат в `modules.vhdx`
   (`Microsoft/scripts/gen_modules_vhdx.sh`), WSL подключает его через `kernelModules=`;
 * патч `kernel/patches/0001-btusb-add-13d3-3622-mt7922.patch`: в таблице btusb ядра 6.6 нет ID `13d3:3622` (MT7922 на тестовом ПК).
   Без записи btusb привязывается по классу устройства и не запускает инициализацию MediaTek;
-* прошивки `BT_RAM_CODE_MT7922_1_1`, `MT7961_1_2` (MT7921), `mt7925/…MT7925_1_1` встроены в образ (`CONFIG_EXTRA_FIRMWARE`).
+* прошивки в образ **не встроены** (с версии 0.2; лицензия MediaTek запрещает распространять прошивку в составе ядра Linux).
   Загрузчик прошивок ядра ищет файлы в корневом пространстве имён (служебная VM WSL), а не в `/lib/firmware` дистрибутива,
-  поэтому пакет прошивок внутри Alpine может быть не виден ядру. Встроенные прошивки этот вопрос снимают.
+  поэтому прошивку ядру передаёт мост: `fwload.py` включает `kernel.firmware_config.force_sysfs_fallback=1`, ждёт запрос
+  `/sys/class/firmware/<имя>` и записывает в него файл из пакета Alpine `linux-firmware-mediatek` (распаковка `.zst`).
+  Неизвестные запросы он сразу отменяет (`loading=-1`), чтобы ядро не ждало 60 с. Работает в `aapd.py` (поток на всё время
+  жизни демона) и в `bridge.sh` (фоновый процесс на время команды). Пакет ставится мастером (`provision --mediatek`), а у
+  уже настроенных установок — автоматически при обновлении скриптов до версии 6.
 * Список MediaTek-ID для мастера (`MediaTekUsbIds.g.cs`) генерируется из той же таблицы btusb (`kernel/gen-mediatek-ids.py`).
   VID `13d3` / `0489` сам по себе ничего не говорит: эти производители выпускают и Realtek-модули.
 
@@ -163,9 +167,12 @@ hci0 через ≈0,1 с, BlueZ powered ≈2 с, скан 8 с, detach + рад
 **чужой** `kernel=`, он не перезаписывается. **Remove driverless mode** / `airpodsctl kernel-remove` удаляют только эти строки
 (снова с бэкапом), пустую секцию `[wsl2]` и сам файл, если он стал пустым, затем `wsl --shutdown`.
 
-Сборка вручную (`kernel/build-kernel.sh <out-dir>` от root в Alpine WSL) даёт `bzImage`, `modules.vhdx`, `config`, `BUILDINFO`, `SHA256SUMS`.
-`build.ps1` кладёт содержимое `assets/wsl-kernel/` (в git не попадает) в `wsl-kernel\` релизного архива вместе со скриптом сборки и патчами.
-Лицензии: ядро — GPL-2.0, точный коммит исходников указан в `BUILDINFO`. Прошивки MediaTek взяты из linux-firmware и распространяются по их лицензии.
+Сборку делает мейнтейнер один раз на версию ядра (`kernel/build-kernel.sh <out-dir>` от root в Alpine WSL; с `SRC_OUT=<папка>` —
+ещё и архив точных исходников для релиза). Результат: `bzImage`, `modules.vhdx`, `config`, `BUILDINFO`, `SHA256SUMS`.
+`build.ps1` кладёт содержимое `assets/wsl-kernel/` (в git не попадает) в `wsl-kernel\` архива и установщика вместе со скриптом
+сборки и патчами и отказывается собирать релиз, если в ядро встроена прошивка. Пользователи ничего не компилируют.
+Лицензии: ядро — GPL-2.0, точный коммит исходников указан в `BUILDINFO`, архив исходников прикладывается к релизу. Прошивка
+MediaTek в сборку не входит: её скачивает пакет Alpine на ПК пользователя.
 
 ## 5. Что проверено
 | Проверка | Результат |

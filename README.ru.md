@@ -18,14 +18,15 @@
 Другие способы управлять режимами AirPods в Windows требуют неподписанного драйвера ядра, а значит — отключить Secure Boot и
 включить тестовый режим Windows. **AirPods Control этого не требует.** С AirPods он общается через встроенный в Windows WSL2:
 
-1. Распакуйте архив и запустите `AirPodsControl.exe` — ничего не устанавливается, драйверов нет.
+1. Скачайте `AirPodsControl-x.y.z-setup.exe`, запустите и несколько раз нажмите *Далее*. Без прав администратора, без драйвера,
+   ничего компилировать не нужно.
 2. Один раз нажмите **Set up driverless mode**. Мастер всё подготовит сам (Linux вручную ставить не нужно) и **один раз**
    попросит права администратора.
 3. Дальше — просто кнопка режима или горячая клавиша. Без прав администратора и перезагрузок; Secure Boot и параметры
    безопасности Windows не меняются.
 
-Что нужно заранее: установленный WSL2 (`wsl --install`), Bluetooth-адаптер на USB (встроенный Bluetooth ноутбуков обычно такой),
-а для адаптеров MediaTek — ядро WSL от AirPods Control, которого в текущем релизе **нет** (см. [ограничения](#ограничения)).
+Что нужно: Bluetooth-адаптер на USB (встроенный Bluetooth ноутбуков обычно такой) и AirPods, сопряжённые с Windows. Если WSL2
+нет, мастер предложит его установить (понадобится одна перезагрузка). Готовое ядро WSL для адаптеров MediaTek уже в установщике.
 
 ## Для кого
 
@@ -58,9 +59,8 @@
   ограничение её памяти). Пока что память освобождает `wsl --shutdown`; следующая команда запустит ВМ снова.
 - **Bluetooth пропадает примерно на 12–15 с на каждую команду.** На время команды USB-адаптер передаётся в WSL и затем
   возвращается Windows: звук прерывается, AirPods переподключаются. Быстрые повторные нажатия объединяются в одну паузу.
-- **Релиз без ядра для MediaTek.** Лицензия прошивки MediaTek не разрешает распространять её внутри ядра Linux, поэтому в
-  публичном архиве ядра нет. Владельцы MediaTek один раз собирают его скриптом `kernel/build-kernel.sh` (≈30 мин, см.
-  [docs/RELEASING.md](docs/RELEASING.md)). Это ядро действует на **все** ваши дистрибутивы WSL.
+- **Ядро для MediaTek действует на весь WSL.** На адаптерах MediaTek WSL переключается на ядро AirPods Control (оно в
+  установщике, собирать ничего не нужно). Оно действует на **все** ваши дистрибутивы WSL, включая Docker Desktop.
 - **Адаптеры:** проверены только MediaTek MT7921/MT7922/MT7925 (на практике MT7922). Intel, Realtek, Broadcom: прошивка пока не
   ставится — скорее всего, не заработают. Bluetooth должен быть подключён по USB.
 - **Проверено на одном ПК и одной модели (AirPods Pro 3).** Другие модели с шумоподавлением должны работать, но не проверены.
@@ -87,19 +87,23 @@ AirPods управляются протоколом Apple AAP через Bluetoo
 ## Требования (driverless mode)
 
 - Windows 10/11 x64, виртуализация включена в BIOS/UEFI.
-- **Установлен WSL2.** Если нет — выполните `wsl --install` от администратора и перезагрузитесь; сама программа WSL не ставит.
+- **WSL2.** Если его нет, мастер предложит установить его штатным установщиком Microsoft (один запрос прав администратора, затем перезагрузка).
 - Bluetooth-адаптер, подключённый по **USB** (встроенный Bluetooth ноутбуков обычно такой).
 - AirPods сопряжены с Windows (*Параметры → Bluetooth и устройства*).
 - Интернет на время разовой настройки.
 
 ## Установка
 
-1. Скачайте `AirPodsControl-x.y.z-win-x64-portable.zip` из [Releases](../../releases) и распакуйте в любую папку.
-2. Запустите `AirPodsControl.exe`. SmartScreen может предупредить, потому что exe не подписан (*Подробнее → Выполнить в любом случае*).
+1. Скачайте `AirPodsControl-x.y.z-setup.exe` из [Releases](../../releases) и запустите (ставится для текущего пользователя, без
+   прав администратора). SmartScreen может предупредить, потому что установщик не подписан (*Подробнее → Выполнить в любом
+   случае*). Там же есть portable-архив, если он удобнее.
+2. После установки AirPods Control запускается сам и по умолчанию стартует вместе с Windows (значок в трее).
 3. Нажмите **Set up driverless mode (WSL2)** (или *Settings → Driverless setup*). Мастер сам:
    - создаёт отдельный дистрибутив WSL `airpods-bridge` из Alpine minirootfs (~4 МБ, проверка SHA-256) и ставит в него
      BlueZ + Python (~40 МБ);
-   - ставит [usbipd-win](https://github.com/dorssel/usbipd-win) через `winget`, если его нет;
+   - если нет WSL2, предлагает его установить (после перезагрузки нажмите *Set up* ещё раз);
+   - ставит [usbipd-win](https://github.com/dorssel/usbipd-win) через `winget`, если его нет (без winget — официальный MSI с
+     проверкой SHA-256);
    - **один раз** просит права администратора: открыть доступ к адаптеру через usbipd и скопировать ключ сопряжения
      **только этих AirPods** в этот дистрибутив;
    - для адаптеров MediaTek предлагает переключить WSL на ядро AirPods Control (см. ниже);
@@ -111,12 +115,12 @@ AirPods управляются протоколом Apple AAP через Bluetoo
 ### Ядро WSL (только MediaTek) — важно
 
 В ядре WSL от Microsoft нет поддержки Bluetooth MediaTek. Ядро AirPods Control — это ядро Microsoft той же версии с включённым
-MediaTek Bluetooth и встроенной прошивкой MT7921/MT7922/MT7925 ([kernel/](kernel/)). Оно прописывается в
-`%UserProfile%\.wslconfig` (с резервной копией) и **действует на все ваши дистрибутивы WSL** (Ubuntu, Docker Desktop и т. д.).
+MediaTek Bluetooth ([kernel/](kernel/)); готовое ядро входит в установщик. Оно прописывается в `%UserProfile%\.wslconfig`
+(с резервной копией, мастер сначала спрашивает) и **действует на все ваши дистрибутивы WSL** (Ubuntu, Docker Desktop и т. д.).
 
-> **О релизах:** лицензия прошивки MediaTek разрешает её распространение, но *не в составе ядра Linux*. Пока вопрос не решён,
-> публичные релизы выходят **без** ядра; его можно собрать самостоятельно скриптом `kernel/build-kernel.sh`
-> (≈30 мин) — см. [docs/RELEASING.md](docs/RELEASING.md).
+Прошивки **внутри ядра нет**. Лицензия прошивки MediaTek запрещает распространять её в составе ядра Linux, поэтому мастер ставит
+в дистрибутив `airpods-bridge` пакет Alpine `linux-firmware-mediatek`, а мост передаёт прошивку ядру при подключении адаптера
+(`bridge/linux/fwload.py`, стандартный sysfs-интерфейс загрузки прошивки).
 
 ## Использование
 
@@ -170,20 +174,22 @@ airpodsctl kernel-status | kernel-install | kernel-remove                ядр�
 
 ## Сборка из исходников
 
-Нужны .NET 10 SDK; Python 3 для тестов моста (необязательно); Inno Setup 6 для установщика (необязательно).
+Нужны .NET 10 SDK; Python 3 для тестов моста (необязательно); Inno Setup 6 для установщика (установленный или распакованный
+portable в `.tools\innosetup`).
 
 ```
-.\build.ps1             # тесты + self-contained single-file сборка win-x64 + zip в .\dist
-.\build.ps1 -NoKernel   # то же, без ядра WSL для MediaTek
+.\build.ps1             # тесты + self-contained single-file сборка win-x64 + zip + setup.exe в .\dist
+.\build.ps1 -NoKernel   # сборка для разработки без ядра WSL для MediaTek (не для публикации)
 ```
 
-Ядро в git не хранится. Его собирает `kernel/build-kernel.sh` (от root в любом Alpine-дистрибутиве WSL) в `assets\wsl-kernel\`,
-после чего `build.ps1` добавляет его в архив. Тесты: `dotnet test tests\AirPodsControl.Tests` (154) и
-`python -m unittest discover -s tests/bridge` (61).
+Ядро в git не хранится. Его один раз на каждую версию ядра собирает мейнтейнер скриптом `kernel/build-kernel.sh` (от root в
+любом Alpine-дистрибутиве WSL, ≈30 мин) в `assets\wsl-kernel\`; `build.ps1` добавляет его в архив и установщик. Пользователям
+ничего собирать не нужно. Тесты: `dotnet test tests\AirPodsControl.Tests` (154) и
+`python -m unittest discover -s tests/bridge` (75).
 
 ## Приватность
 
-- Никакой телеметрии и учётных записей. Сеть нужна только при настройке (образ Alpine, пакеты Alpine, usbipd-win через winget).
+- Никакой телеметрии и учётных записей. Сеть нужна только при настройке (образ Alpine, пакеты Alpine, usbipd-win).
 - Ключ сопряжения AirPods копируется только в локальный дистрибутив WSL `airpods-bridge` и удаляется вместе с ним.
 - Логи (`%LOCALAPPDATA%\AirPodsControl\logs`, 7 дней) содержат Bluetooth-адрес AirPods; настройки — в `%APPDATA%\AirPodsControl`.
 
@@ -196,10 +202,10 @@ airpodsctl kernel-status | kernel-install | kernel-remove                ядр�
 ## Лицензии и благодарности
 
 - AirPods Control: [MIT](LICENSE).
-- Ядро WSL (только если входит в сборку): GPL-2.0 — исходники: [WSL2-Linux-Kernel](https://github.com/microsoft/WSL2-Linux-Kernel)
-  от Microsoft (тег в `BUILDINFO`) и [kernel/patches](kernel/patches); встроенная прошивка MediaTek:
-  [kernel/LICENCE.mediatek](kernel/LICENCE.mediatek).
-- usbipd-win (GPL-3.0) и пакеты Alpine/BlueZ мастер скачивает из официальных источников, в сборку они не входят.
+- Ядро WSL: GPL-2.0 — [WSL2-Linux-Kernel](https://github.com/microsoft/WSL2-Linux-Kernel) от Microsoft (тег и коммит в
+  `wsl-kernel\BUILDINFO`) и [kernel/patches](kernel/patches); точный архив исходников приложен к каждому релизу. Прошивки внутри нет.
+- usbipd-win (GPL-3.0), пакеты Alpine/BlueZ и пакет прошивки MediaTek ([лицензия](kernel/LICENCE.mediatek)) мастер скачивает
+  из официальных источников, в сборку они не входят.
 - Знания о протоколе: [LibrePods](https://github.com/librepods-org/librepods) (AAP),
   [AirPodsDesktop](https://github.com/SpriteOvO/AirPodsDesktop) (формат BLE, ID моделей),
   [AirPodsWindows](https://github.com/YimingZhanshen/AirPodsWindows) (интерфейс MagicAAP), [MagicPods](https://magicpods.app/magicaap/).

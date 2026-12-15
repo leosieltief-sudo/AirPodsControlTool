@@ -1,7 +1,7 @@
 #!/bin/sh
 # AirPods Control - WSL2 bridge helper (runs as root inside the 'airpods-bridge' Alpine distribution).
 #
-#   bridge.sh provision [--mediatek]         install packages (bluez, btmgmt, dbus, python3)
+#   bridge.sh provision [--mediatek]         install packages (bluez, btmgmt, dbus, python3; MediaTek: + firmware)
 #   bridge.sh install-key ADAPTER DEVICE KEYHEX [NAME]   store the Windows BR/EDR link key for BlueZ
 #   bridge.sh adapter-test [--hci-timeout S] check that the attached USB adapter comes up as hci0
 #   bridge.sh bluez-up / bluez-down         start/stop bluetoothd (fallback used by aapd.py)
@@ -17,8 +17,20 @@ result() { echo "RESULT $1"; }
 fail() { result "{\"ok\": false, \"outcome\": \"$1\", \"error\": \"$2\"}"; exit 1; }
 stage() { echo "STAGE $*"; }
 
+start_fwload() {
+    # AirPods Control kernel: MediaTek firmware is not built in; fwload.py answers the kernel's firmware requests from
+    # /lib/firmware of this distribution (linux-firmware-mediatek). Runs until the command exits. No-op on other kernels.
+    [ -n "${FWLOAD_PID:-}" ] && return 0
+    [ "${APC_FWLOAD_RUNNING:-}" = "1" ] && return 0   # aapd.py already feeds firmware
+    [ -e /proc/sys/kernel/firmware_config/force_sysfs_fallback ] || return 0
+    python3 "$DIR/fwload.py" --watch 120 >/tmp/fwload.log 2>&1 &
+    FWLOAD_PID=$!
+    trap 'kill "$FWLOAD_PID" 2>/dev/null' EXIT
+}
+
 wait_hci() {
     # The adapter appears as hci0 once btusb has bound to the usbip-attached device (and loaded firmware).
+    start_fwload
     modprobe btusb 2>/dev/null || true
     t=0
     limit=$(awk "BEGIN{print int($HCI_TIMEOUT*5)}")
@@ -35,8 +47,9 @@ hci_diag() {
     usb="$(ls /sys/bus/usb/devices 2>/dev/null | tr '\n' ' ')"
     bound="$(ls /sys/bus/usb/drivers/btusb 2>/dev/null | grep -c ':' || true)"
     mod="$(grep -c '^btusb ' /proc/modules 2>/dev/null || true)"
-    dm="$(dmesg 2>/dev/null | grep -iE 'bluetooth|btusb|hci0|btmtk|usb [0-9]' | tail -n 6 | tr '"\\' "''" | tr '\n' '|')"
-    echo "{\"ok\": false, \"outcome\": \"adapter_not_ready\", \"error\": \"hci0 did not appear within ${HCI_TIMEOUT}s\", \"kernel\": \"$(uname -r)\", \"usb_devices\": \"$usb\", \"btusb_loaded\": \"$mod\", \"btusb_bound_interfaces\": \"$bound\", \"dmesg\": \"$dm\"}"
+    dm="$(dmesg 2>/dev/null | grep -iE 'bluetooth|btusb|hci0|btmtk|firmware|usb [0-9]' | tail -n 6 | tr '"\\' "''" | tr '\n' '|')"
+    fw="$(tail -n 3 /tmp/fwload.log 2>/dev/null | tr '"\\' "''" | tr '\n' '|')"
+    echo "{\"ok\": false, \"outcome\": \"adapter_not_ready\", \"error\": \"hci0 did not appear within ${HCI_TIMEOUT}s\", \"kernel\": \"$(uname -r)\", \"usb_devices\": \"$usb\", \"btusb_loaded\": \"$mod\", \"btusb_bound_interfaces\": \"$bound\", \"firmware\": \"$fw\", \"dmesg\": \"$dm\"}"
 }
 
 start_bluez() {
@@ -106,7 +119,7 @@ provision)
     pk="bluez bluez-btmgmt dbus python3"
     for o in "$@"; do
         case "$o" in
-            --mediatek) pk="$pk linux-firmware-mediatek" ;;
+            --mediatek) pk="$pk linux-firmware-mediatek zstd" ;;   # fed to the kernel by fwload.py
             --a2dp) pk="$pk bluez-alsa" ;;   # only for the optional confirmed mode (run --a2dp)
         esac
     done

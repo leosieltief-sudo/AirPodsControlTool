@@ -421,12 +421,13 @@ async Task<int> BridgeProvision()
     var cfg = bridge.Config;
     var adapter = AirPodsControl.Windows.Bridge.BluetoothUsbAdapter.FindAll().FirstOrDefault();
     Console.WriteLine($"Provisioning '{cfg.Distro}' …");
-    var err = await setup.CreateAndProvisionAsync(cfg.Distro, mediatek: false, CancellationToken.None);
+    var err = await setup.CreateAndProvisionAsync(cfg.Distro, mediatek: adapter?.IsMediaTek ?? cfg.NeedsMediaTekFirmware, CancellationToken.None);
     if (err is not null) { Console.WriteLine("FAILED: " + err); return 9; }
     cfg.Provisioned = true; cfg.ScriptVersion = AirPodsControl.Windows.Bridge.BridgeConfig.CurrentScriptVersion;
     if (adapter is not null)
     {
         cfg.AdapterVidPid = adapter.VidPid;
+        cfg.AdapterIsMediaTek = adapter.IsMediaTek;
         if (adapter.IsMediaTek && cfg.HciTimeoutSeconds < 10) cfg.HciTimeoutSeconds = 10;
     }
     cfg.Save();

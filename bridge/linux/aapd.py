@@ -44,8 +44,9 @@ from collections import deque
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import aap_bridge as aap  # noqa: E402  (same directory, stdlib only)
+import fwload  # noqa: E402
 
-DAEMON_VERSION = 5
+DAEMON_VERSION = 6
 DIR = os.path.dirname(os.path.abspath(__file__))
 BT_STORAGE = "/var/lib/bluetooth"
 
@@ -732,7 +733,21 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="AirPods Control bridge daemon (JSON lines on stdin/stdout)")
     ap.add_argument("--idle-exit", type=float, default=900.0, help="exit after this many idle seconds (0 = never)")
     args = ap.parse_args(argv)
-    return Daemon(monitor=EventMonitor()).serve(idle_exit=args.idle_exit)
+    feeder = start_firmware_feeder()
+    try:
+        return Daemon(monitor=EventMonitor()).serve(idle_exit=args.idle_exit)
+    finally:
+        if feeder is not None:
+            feeder.stop()
+
+
+def start_firmware_feeder(enable=fwload.enable_fallback, feeder_factory=fwload.Feeder, environ=os.environ):
+    """AirPods Control kernel: answers the MediaTek firmware request when the adapter is attached (the firmware is not
+    built into the kernel). Returns the running feeder, or None on kernels without the sysfs fallback."""
+    if enable() is not None:
+        return None
+    environ["APC_FWLOAD_RUNNING"] = "1"   # bridge.sh bluez-up (fallback) must not start a second feeder
+    return feeder_factory(log=lambda name, outcome: sys.stderr.write("fwload %s %s\n" % (name, outcome))).start()
 
 
 if __name__ == "__main__":

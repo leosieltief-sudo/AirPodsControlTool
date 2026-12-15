@@ -9,7 +9,11 @@ public sealed class BridgeConfig
 {
     /// <summary>2: A2DP (bluez-alsa) before AAP, ordered handshake. 3: persistent daemon aapd.py (management socket, 4: kernel event trace + read op; 5: configure op (Enable Off: 0x34 + 0x1A), control capture;
     /// no bluetoothd). Scripts newer than <see cref="MinReadyScriptVersion"/> are pushed automatically (no admin needed).</summary>
-    public const int CurrentScriptVersion = 5;
+    /// 6: MediaTek firmware is fed to the kernel by fwload.py (kernel without built-in firmware; the distribution needs
+    /// linux-firmware-mediatek, installed automatically on upgrade).
+    public const int CurrentScriptVersion = 6;
+    /// <summary>First script version whose MediaTek path needs the firmware package inside the distribution.</summary>
+    public const int FirmwarePackageScriptVersion = 6;
     /// <summary>Oldest provisioned script set that can be upgraded in place (same packages, only the scripts changed).</summary>
     public const int MinReadyScriptVersion = 2;
 
@@ -24,6 +28,10 @@ public sealed class BridgeConfig
     public bool Provisioned { get; set; }
     public int ScriptVersion { get; set; }
     public string? AdapterVidPid { get; set; }
+    /// <summary>The shared adapter is a MediaTek chip (needs the AirPods Control kernel and the firmware package).</summary>
+    public bool? AdapterIsMediaTek { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool NeedsMediaTekFirmware => AdapterIsMediaTek ?? (AdapterVidPid is { } v && Core.Bridge.MediaTekUsbIds.IsMediaTek(v, null, null));
     /// <summary>usbipd's instance id of the exact USB device (several identical adapters must never be told apart by VID:PID).</summary>
     public string? AdapterUsbInstanceId { get; set; }
     /// <summary>Interface path of the Windows adapter whose radio a running hand-over switched off (for recovery).</summary>

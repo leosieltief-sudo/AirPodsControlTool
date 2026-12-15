@@ -12,6 +12,7 @@
     <EmbeddedResource Include="..\..\bridge\linux\aap_bridge.py" LogicalName="bridge/aap_bridge.py" />
     <EmbeddedResource Include="..\..\bridge\linux\aapd.py" LogicalName="bridge/aapd.py" />
     <EmbeddedResource Include="..\..\bridge\linux\bridge.sh" LogicalName="bridge/bridge.sh" />
+    <EmbeddedResource Include="..\..\bridge\linux\fwload.py" LogicalName="bridge/fwload.py" />
     <EmbeddedResource Include="..\..\bridge\windows\elevated-setup.ps1" LogicalName="bridge/elevated-setup.ps1" />
   </ItemGroup>
   <ItemGroup>

@@ -21,15 +21,14 @@ change. No browser, no cloud, no account, no telemetry.
 Other ways to control AirPods modes on Windows need an unsigned kernel driver, which means turning Secure Boot off and
 enabling Windows Test Mode. **AirPods Control does not.** It uses Windows' own WSL2 to talk to the AirPods:
 
-1. Unpack the zip and run `AirPodsControl.exe` — nothing to install, no driver.
+1. Download `AirPodsControl-x.y.z-setup.exe`, run it, click *Next* a few times. No administrator rights, no driver, nothing to compile.
 2. Click **Set up driverless mode** once. The wizard prepares everything by itself (you never install Linux by hand) and
    asks for administrator rights **one time**.
 3. From then on: click a mode or press a hotkey. No administrator rights, no reboot, Secure Boot and Windows security settings
    stay as they are.
 
-What you need beforehand: WSL2 installed (`wsl --install`), a USB Bluetooth adapter (most laptops' built-in Bluetooth is one),
-and — for MediaTek adapters — the AirPods Control WSL kernel, which the current release does **not** include (see
-[Limitations](#limitations)).
+What you need: a USB Bluetooth adapter (most laptops' built-in Bluetooth is one) and AirPods paired with Windows. If WSL2 is
+missing, the wizard offers to install it (one reboot). For MediaTek adapters the ready-made WSL kernel is in the installer.
 
 ## Who is it for
 
@@ -62,9 +61,8 @@ Known downsides of the current version, honestly:
   when idle and capping its memory). Until then, `wsl --shutdown` frees the memory; the next command starts it again.
 - **Bluetooth pauses for about 12–15 s per command.** For each command the USB adapter is lent to WSL and handed back to
   Windows: audio stops and the AirPods reconnect. Quick repeated presses are merged into one pause.
-- **Release without the MediaTek kernel.** The MediaTek firmware licence does not allow shipping it inside a Linux kernel, so
-  the public zip has no kernel. MediaTek owners build it once with `kernel/build-kernel.sh` (≈30 min, see
-  [docs/RELEASING.md](docs/RELEASING.md)). That kernel then applies to **all** your WSL distributions.
+- **MediaTek kernel applies to all of WSL.** On MediaTek adapters WSL is switched to the AirPods Control kernel (shipped in
+  the installer, nothing to build). It applies to **all** your WSL distributions, Docker Desktop included.
 - **Adapters:** only MediaTek MT7921/MT7922/MT7925 tested (MT7922). Intel, Realtek and Broadcom: firmware is not provisioned
   yet — expect them not to work. Bluetooth must be on USB.
 - **Tested on one PC and one model (AirPods Pro 3).** Other models with noise control should work but are unverified.
@@ -91,19 +89,23 @@ There are two ways around it:
 ## Requirements (driverless mode)
 
 - Windows 10/11 x64 with virtualization enabled in the BIOS/UEFI.
-- **WSL2 installed.** If it is not, run `wsl --install` as administrator and reboot — the app does not do that for you.
+- **WSL2.** If it is missing, the wizard offers to install it with Microsoft's own installer (one administrator prompt, then a reboot).
 - A Bluetooth adapter connected over **USB** (built-in laptop Bluetooth usually is).
 - AirPods paired with Windows (*Settings → Bluetooth & devices*).
 - Internet access during the one-time setup.
 
 ## Install
 
-1. Download `AirPodsControl-x.y.z-win-x64-portable.zip` from [Releases](../../releases) and unpack it anywhere.
-2. Run `AirPodsControl.exe`. Windows SmartScreen may warn because the exe is not code-signed (*More info → Run anyway*).
+1. Download `AirPodsControl-x.y.z-setup.exe` from [Releases](../../releases) and run it (installs per user, no administrator
+   rights). Windows SmartScreen may warn because the installer is not code-signed (*More info → Run anyway*). A portable zip is
+   there too, if you prefer.
+2. AirPods Control starts after setup and, by default, with Windows (the tray icon).
 3. Click **Set up driverless mode (WSL2)** (or *Settings → Driverless setup*). The wizard:
    - creates a separate WSL distribution `airpods-bridge` from Alpine minirootfs (~4 MB, SHA-256 checked) and installs
      BlueZ + Python (~40 MB) into it;
-   - installs [usbipd-win](https://github.com/dorssel/usbipd-win) via `winget` if missing;
+   - offers to install WSL2 if it is missing (reboot needed, then press *Set up* again);
+   - installs [usbipd-win](https://github.com/dorssel/usbipd-win) via `winget` if missing (without winget: the official MSI,
+     SHA-256 pinned);
    - asks **once** for administrator rights to share the adapter with usbipd and to copy **only these AirPods'** pairing key
      into that distribution;
    - on MediaTek adapters, offers to switch WSL to the AirPods Control kernel (see below);
@@ -115,12 +117,13 @@ There are two ways around it:
 ### The WSL kernel (MediaTek only) — read this
 
 Microsoft's WSL kernel lacks MediaTek Bluetooth support. The AirPods Control kernel is the same Microsoft kernel version with
-MediaTek Bluetooth enabled and the MT7921/MT7922/MT7925 firmware built in ([kernel/](kernel/)). It is set in
-`%UserProfile%\.wslconfig` (a backup is kept) and **applies to all your WSL distributions** (Ubuntu, Docker Desktop, …).
+MediaTek Bluetooth enabled ([kernel/](kernel/)); it ships ready-made in the installer. It is set in
+`%UserProfile%\.wslconfig` (a backup is kept, the wizard asks first) and **applies to all your WSL distributions** (Ubuntu,
+Docker Desktop, …).
 
-> **Release note:** the MediaTek firmware licence allows redistribution but *not as part of the Linux kernel*. Until that is
-> resolved, public releases ship **without** the kernel; build it yourself with `kernel/build-kernel.sh`
-> (≈30 min) — see [docs/RELEASING.md](docs/RELEASING.md).
+The kernel contains **no firmware**. The MediaTek firmware licence forbids shipping it inside a Linux kernel, so the wizard
+installs Alpine's `linux-firmware-mediatek` package into the `airpods-bridge` distribution, and the bridge hands the firmware
+to the kernel when the adapter is attached (`bridge/linux/fwload.py`, the kernel's standard firmware sysfs interface).
 
 ## Use
 
@@ -175,20 +178,22 @@ Bluetooth adapter is supported — reports are welcome in Issues.
 
 ## Build from source
 
-Requirements: .NET 10 SDK; Python 3 for the bridge tests (optional); Inno Setup 6 for an installer (optional).
+Requirements: .NET 10 SDK; Python 3 for the bridge tests (optional); Inno Setup 6 for the installer (installed, or unpacked
+portable to `.tools\innosetup`).
 
 ```
-.\build.ps1             # tests + self-contained single-file win-x64 build + zip in .\dist
-.\build.ps1 -NoKernel   # same, without the MediaTek WSL kernel
+.\build.ps1             # tests + self-contained single-file win-x64 build + zip + setup.exe in .\dist
+.\build.ps1 -NoKernel   # developer build without the MediaTek WSL kernel (not for publishing)
 ```
 
-The kernel is not stored in git. Build it with `kernel/build-kernel.sh` (as root in any Alpine WSL distribution) into
-`assets\wsl-kernel\`; `build.ps1` then adds it to the zip. Tests: `dotnet test tests\AirPodsControl.Tests` (154) and
-`python -m unittest discover -s tests/bridge` (61).
+The kernel is not stored in git. Maintainers build it once per kernel version with `kernel/build-kernel.sh` (as root in any
+Alpine WSL distribution, ≈30 min) into `assets\wsl-kernel\`; `build.ps1` adds it to the zip and the installer. Users never
+build anything. Tests: `dotnet test tests\AirPodsControl.Tests` (154) and
+`python -m unittest discover -s tests/bridge` (75).
 
 ## Privacy
 
-- No telemetry, no accounts. Network access only during setup (Alpine image, Alpine packages, usbipd-win via winget).
+- No telemetry, no accounts. Network access only during setup (Alpine image, Alpine packages, usbipd-win).
 - The AirPods' pairing key is copied only into the local `airpods-bridge` WSL distribution and deleted with it.
 - Logs (`%LOCALAPPDATA%\AirPodsControl\logs`, 7 days) contain the AirPods' Bluetooth address; settings are in
   `%APPDATA%\AirPodsControl`.
@@ -202,10 +207,11 @@ The kernel is not stored in git. Build it with `kernel/build-kernel.sh` (as root
 ## Licences and credits
 
 - AirPods Control: [MIT](LICENSE).
-- WSL kernel (only if bundled): GPL-2.0 — source is Microsoft's
-  [WSL2-Linux-Kernel](https://github.com/microsoft/WSL2-Linux-Kernel) (tag in `BUILDINFO`) plus [kernel/patches](kernel/patches);
-  embedded MediaTek firmware: [kernel/LICENCE.mediatek](kernel/LICENCE.mediatek).
-- usbipd-win (GPL-3.0) and Alpine/BlueZ packages are downloaded by the setup from their official sources, not bundled.
+- WSL kernel: GPL-2.0 — Microsoft's [WSL2-Linux-Kernel](https://github.com/microsoft/WSL2-Linux-Kernel) (tag and commit in
+  `wsl-kernel\BUILDINFO`) plus [kernel/patches](kernel/patches); the exact source archive is attached to each release.
+  No firmware inside.
+- usbipd-win (GPL-3.0), Alpine/BlueZ packages and the MediaTek firmware package ([licence](kernel/LICENCE.mediatek)) are
+  downloaded by the setup from their official sources, not bundled.
 - Protocol knowledge: [LibrePods](https://github.com/librepods-org/librepods) (AAP),
   [AirPodsDesktop](https://github.com/SpriteOvO/AirPodsDesktop) (BLE format, model IDs),
   [AirPodsWindows](https://github.com/YimingZhanshen/AirPodsWindows) (MagicAAP interface), [MagicPods](https://magicpods.app/magicaap/).

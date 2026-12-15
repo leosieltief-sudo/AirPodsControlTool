@@ -79,7 +79,18 @@ public sealed class BridgeSetupService
         // 1. WSL
         Set("wsl", SetupStepState.Running);
         var (wslOk, wslMsg) = await _wsl.CheckAsync(ct);
-        if (!wslOk) { Set("wsl", SetupStepState.Failed, wslMsg); return false; }
+        if (!wslOk)
+        {
+            var install = await Confirm("Install WSL",
+                "Driverless mode needs WSL 2 (Windows Subsystem for Linux), which is not installed on this PC.\n\n" +
+                "AirPods Control can install it now with Microsoft's own installer (wsl --install --no-distribution, one administrator prompt). " +
+                "No Linux distribution from the Store is added. Windows must be restarted afterwards.\n\nInstall WSL?");
+            if (!install) { Set("wsl", SetupStepState.Failed, wslMsg); return false; }
+            Set("wsl", SetupStepState.Running, "installing WSL (administrator prompt)…");
+            var ierr = await InstallWslAsync(ct);
+            Set("wsl", SetupStepState.Failed, ierr ?? "WSL is installed. Restart Windows, then press Set up again.");
+            return false;
+        }
         Set("wsl", SetupStepState.Done, wslMsg + CustomKernelNote());
 
         // 2. adapter
@@ -88,6 +99,7 @@ public sealed class BridgeSetupService
         Adapter = adapters.FirstOrDefault();
         if (Adapter is null) { Set("adapter", SetupStepState.Failed, "No USB Bluetooth adapter found. usbipd can only hand over USB devices."); return false; }
         cfg.AdapterVidPid = Adapter.VidPid;
+        cfg.AdapterIsMediaTek = Adapter.IsMediaTek;
         Set("adapter", SetupStepState.Done, $"{Adapter.Name} ({Adapter.VidPid})" + (Adapter.IsMediaTek ? " · MediaTek" : ""));
 
         // 3. distro
@@ -101,9 +113,9 @@ public sealed class BridgeSetupService
             Set("distro", SetupStepState.Done, "imported");
         }
 
-        // 4. packages + scripts (MediaTek firmware is built into our kernel, no firmware package needed)
-        Set("packages", SetupStepState.Running, "apk add bluez bluez-btmgmt dbus python3 …");
-        var perr = await ProvisionAsync(cfg.Distro, mediatek: false, ct);
+        // 4. packages + scripts (MediaTek: + linux-firmware-mediatek; our kernel has no firmware built in, fwload.py feeds it)
+        Set("packages", SetupStepState.Running, "apk add bluez bluez-btmgmt dbus python3" + (Adapter.IsMediaTek ? " linux-firmware-mediatek" : "") + " …");
+        var perr = await ProvisionAsync(cfg.Distro, mediatek: Adapter.IsMediaTek, ct);
         if (perr is not null) { Set("packages", SetupStepState.Failed, perr); return false; }
         cfg.Provisioned = true; cfg.ScriptVersion = BridgeConfig.CurrentScriptVersion; cfg.Save();
         Set("packages", SetupStepState.Done, "ready");
@@ -213,7 +225,7 @@ public sealed class BridgeSetupService
         }
         if (!Kernel.BundleAvailable)
         {
-            Set("kernel", SetupStepState.Warning, "This build does not include the MediaTek WSL kernel. Build it with kernel/build-kernel.sh (docs/WSL-BRIDGE.md).");
+            Set("kernel", SetupStepState.Warning, "This copy of AirPods Control has no MediaTek WSL kernel (developer build). Install the release from GitHub (setup.exe), which includes it.");
             return false;
         }
         var ok = await Confirm("Install WSL kernel with MediaTek support",
@@ -321,6 +333,25 @@ public sealed class BridgeSetupService
         var r = await _wsl.ExecAsync(distro, args, TimeSpan.FromMinutes(10), ct);
         var res2 = BridgeResultParser.Parse(r.StdOut);
         return res2?.Ok == true ? null : "Package installation failed: " + (res2?.Error ?? r.FirstErrorLine);
+    }
+
+    /// <summary>Runs Microsoft's WSL installer elevated (one UAC prompt). Returns an error message or null.</summary>
+    private async Task<string?> InstallWslAsync(CancellationToken ct)
+    {
+        var wsl = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "wsl.exe");
+        if (!File.Exists(wsl)) return "wsl.exe is missing on this Windows version (WSL needs Windows 10 2004 or later).";
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo(wsl, "--install --no-distribution") { UseShellExecute = true, Verb = "runas" });
+            if (p is null) return "Could not start the WSL installer.";
+            await p.WaitForExitAsync(ct);
+            _log.Info($"wsl --install exit {p.ExitCode}");
+            return p.ExitCode == 0 ? null : $"The WSL installer failed (exit {p.ExitCode}). Run 'wsl --install' as administrator.";
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            return "The administrator prompt was cancelled.";
+        }
     }
 
     /// <summary>Starts the elevated helper (one UAC prompt) and waits for it. Returns an error message or null.</summary>

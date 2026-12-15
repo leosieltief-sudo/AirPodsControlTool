@@ -16,3 +16,7 @@ assets/wsl-kernel/
 *.bzImage
 bzImage
 *.vhdx
+# GPL source archive of the bundled WSL kernel (release asset, not committed)
+dist-kernel-src/
+.tools/
+__pycache__/

@@ -1,11 +1,16 @@
 #!/bin/sh
 # Builds the AirPods Control WSL2 kernel: the stock Microsoft WSL kernel (same tag, same config) plus
-#   * MediaTek USB Bluetooth support (CONFIG_BT_HCIBTUSB_MTK) and the Bluetooth stack built in,
+#   * MediaTek USB Bluetooth support (CONFIG_BT_HCIBTUSB_MTK) and the Bluetooth stack as modules,
 #   * USB IDs that the 6.6 btusb table is missing (kernel/patches/*.patch),
-#   * MediaTek MT7921/MT7922/MT7925 Bluetooth firmware embedded in the kernel image
-#     (the WSL kernel cannot read /lib/firmware of a distribution: the loader looks in the VM's root namespace).
+#   * the firmware loader's sysfs fallback (CONFIG_FW_LOADER_USER_HELPER).
+# NO firmware is built into the image. The WSL kernel cannot read /lib/firmware of a distribution (the loader looks in
+# the VM's root namespace), so the bridge feeds the MediaTek firmware through /sys/class/firmware at attach time
+# (bridge/linux/fwload.py, files from the distribution's own linux-firmware-mediatek package). This keeps the
+# firmware out of the kernel binary, as its licence requires (kernel/LICENCE.mediatek), and lets releases ship the kernel.
 # Output (in $OUT): bzImage, modules.vhdx, config, SHA256SUMS, BUILDINFO.
 # Usage (inside an Alpine WSL distro, as root):  sh build-kernel.sh <out-dir> [tag]
+#   SRC_OUT=<dir>  also writes the exact kernel source (tag + patches applied) as <tag>-airpodscontrol-src.tar.gz
+#                  (GPL-2.0 corresponding source, attached to the GitHub release next to the installer)
 set -eu
 
 OUT=${1:?output directory}
@@ -32,39 +37,25 @@ COMMIT=$(git rev-parse HEAD)
 log "patches"
 for p in "$HERE"/patches/*.patch; do git apply --verbose "$p"; done
 
-log "firmware"
-FW=/build/firmware
-rm -rf "$FW" && mkdir -p "$FW/mediatek/mt7925"
-# Alpine's linux-firmware-mediatek (files from linux-firmware.git, zstd-compressed). Only used as a build input here.
-apk add --no-cache linux-firmware-mediatek >/dev/null
-FWPKG=$(apk info -v 2>/dev/null | grep '^linux-firmware-mediatek-' | head -1)
-EXTRA=""
-for f in mediatek/BT_RAM_CODE_MT7922_1_1_hdr.bin mediatek/BT_RAM_CODE_MT7961_1_2_hdr.bin \
-         mediatek/mt7925/BT_RAM_CODE_MT7925_1_1_hdr.bin; do
-    src=/lib/firmware/$f
-    if [ -f "$src.zst" ]; then zstd -q -d -f "$src.zst" -o "$FW/$f"
-    elif [ -f "$src" ]; then cp "$src" "$FW/$f"
-    else echo "missing firmware $f" >&2; exit 1; fi
-    EXTRA="$EXTRA $f"
-done
-EXTRA=${EXTRA# }
-
 log "config"
 cp Microsoft/config-wsl .config
 # Stock config-wsl builds USB, usbip and Bluetooth as modules (CONFIG_USB=m), so btusb/btmtk stay modules too
-# (shipped in modules.vhdx). Only the MediaTek part is switched on; firmware is built into the image.
+# (shipped in modules.vhdx). Only the MediaTek part and the firmware sysfs fallback are switched on.
 ./scripts/config --file .config \
     --set-str LOCALVERSION "-microsoft-standard-WSL2-btmtk" \
     --module BT --enable BT_BREDR --enable BT_LE --module BT_RFCOMM \
     --module BT_HCIBTUSB --enable BT_HCIBTUSB_MTK --module BT_MTK \
-    --enable FW_LOADER_COMPRESS_ZSTD \
-    --set-str EXTRA_FIRMWARE "$EXTRA" --set-str EXTRA_FIRMWARE_DIR "$FW"
+    --enable FW_LOADER --enable FW_LOADER_USER_HELPER --disable FW_LOADER_USER_HELPER_FALLBACK \
+    --set-str EXTRA_FIRMWARE ""
 make olddefconfig >/dev/null
 for s in BT BT_BREDR BT_LE BT_RFCOMM BT_HCIBTUSB BT_HCIBTUSB_MTK BT_MTK; do
     v=$(grep -E "^CONFIG_$s=[ym]" .config || true)
     [ -n "$v" ] || { echo "config check failed for $s" >&2; exit 1; }
 done
 grep -q '^CONFIG_BT_HCIBTUSB_MTK=y' .config || { echo "BT_HCIBTUSB_MTK not enabled" >&2; exit 1; }
+grep -q '^CONFIG_FW_LOADER_USER_HELPER=y' .config || { echo "FW_LOADER_USER_HELPER not enabled" >&2; exit 1; }
+grep -q '^CONFIG_SYSCTL=y' .config || { echo "SYSCTL not enabled (needed for firmware_config/force_sysfs_fallback)" >&2; exit 1; }
+if grep -qE '^CONFIG_EXTRA_FIRMWARE="[^"]' .config; then echo "firmware must not be built into the image" >&2; exit 1; fi
 
 log "build ($JOBS jobs)"
 make -j"$JOBS" >/build/make.log 2>&1 || { tail -40 /build/make.log; exit 1; }
@@ -90,10 +81,17 @@ source=https://github.com/microsoft/WSL2-Linux-Kernel
 tag=$TAG
 commit=$COMMIT
 patches=$(cd "$HERE/patches" && ls *.patch | tr '\n' ' ')
-firmware=$EXTRA
-firmware_package=$FWPKG
+firmware=none built in; MediaTek firmware is loaded at run time from the distribution's linux-firmware-mediatek package (bridge/linux/fwload.py)
 built=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 EOF
 ( cd "$OUT" && sha256sum bzImage modules.vhdx config > SHA256SUMS )
 cat "$OUT/BUILDINFO"
+if [ -n "${SRC_OUT:-}" ]; then
+    log "source archive"
+    mkdir -p "$SRC_OUT"
+    # tracked files of the tag with the patches applied (git stash create records the working tree without touching it)
+    TREE=$(git stash create || true)
+    git archive --format=tar.gz --prefix="$TAG-airpodscontrol/" -o "$SRC_OUT/$TAG-airpodscontrol-src.tar.gz" "${TREE:-HEAD}"
+    cp .config "$SRC_OUT/config"
+fi
 log "done"

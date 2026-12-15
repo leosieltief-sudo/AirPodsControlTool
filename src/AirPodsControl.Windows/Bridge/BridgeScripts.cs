@@ -11,6 +11,7 @@ public static class BridgeScripts
         ("bridge/aap_bridge.py", "/opt/airpods/aap_bridge.py"),
         ("bridge/aapd.py", "/opt/airpods/aapd.py"),
         ("bridge/bridge.sh", "/opt/airpods/bridge.sh"),
+        ("bridge/fwload.py", "/opt/airpods/fwload.py"),
     ];
 
     public static string Read(string name)
